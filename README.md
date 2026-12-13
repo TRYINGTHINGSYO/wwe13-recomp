@@ -2,7 +2,13 @@
 
 An unofficial static recompilation of the **Xbox 360 version of WWE '13** for 64-bit Windows and Linux. The original PowerPC game code is translated ahead of time to C++ and built into a native executable using the ReXGlue SDK; this is not an Xbox 360 emulator.
 
-**Latest release: v1.1** (2026-10-04) – new Content page in the launcher, Ministry Undertaker freeze fix and more. See [CHANGELOG.md](CHANGELOG.md).
+## About this fork
+
+[PromethenDev/wwe13-recomp](https://github.com/PromethenDev/wwe13-recomp) is the upstream project. The [mouse navigation branch](https://github.com/TRYINGTHINGSYO/wwe13-recomp/tree/feature/pause-menu-mouse-navigation) adds hover and click support for in-game menus. Follow [upstream PR #98](https://github.com/PromethenDev/wwe13-recomp/pull/98) for review status. The feature is separate from this default branch.
+
+[Upstream releases](https://github.com/PromethenDev/wwe13-recomp/releases) · [Build guide](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Changelog](CHANGELOG.md)
+
+Use the instructions for the version you download. The guide below describes the upstream project. For mouse-input reports, include the menu, display mode and steps to reproduce. Do not attach game files or saves.
 
 ## Before you download
 
@@ -23,7 +29,7 @@ You must own a legally obtained Xbox 360 copy of WWE '13 and supply the game fil
 
 ## Install and play
 
-1. Download `WWE13-Recomp-v1.5.zip` and extract it to a normal folder such as Documents or Desktop (not `C:\Program Files`).
+1. For the v1.5 setup described here, download `WWE13-Recomp-v1.5.zip` and extract it to a normal folder such as Documents or Desktop (not `C:\Program Files`).
 2. Start **`WWE13 Launcher.exe`** (Linux: `Linux-x86_64/wwe13-launcher`).
 3. In **Game files**, do one of the following:
    - put your game folder in the `WWE 13` folder beside the launcher, or
