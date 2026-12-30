@@ -38,6 +38,7 @@ constexpr uint32_t kMainMenuVtable = 0x8203c39c;
 constexpr uint32_t kRosterVtable = 0x8203bdc8;
 constexpr uint32_t kDialogVtable = 0x820472d0;
 constexpr uint32_t kDialogSlot = 0x835ae82c;
+constexpr uint32_t kMatchSlot = 0x835ae830;
 
 struct Pointer {
   double x, y;
@@ -48,6 +49,7 @@ struct PointerContext {
   uint32_t owner;
   uint32_t page;
   uint32_t player;
+  uint32_t user = 0;
   bool operator==(const PointerContext&) const = default;
 };
 
@@ -85,7 +87,8 @@ PointerUpdate ReadPointer(PointerContext context) {
   g_pointer.seen = now;
   if (!g_pointer.buttons.empty()) {
     // Keep the button at the head of the queue until the input path is idle.
-    if (Wwe13TryMenuMouseButton(g_pointer.buttons.front())) g_pointer.buttons.pop_front();
+    if (Wwe13TryMenuMouseButton(g_pointer.buttons.front(), context.user))
+      g_pointer.buttons.pop_front();
     return {g_pointer.generation, g_pointer.context_generation, std::nullopt, true};
   }
   return {g_pointer.generation, g_pointer.context_generation,
@@ -358,6 +361,7 @@ struct RosterTarget {
   Cell cell;
   bool choose;
   bool claim_sent = false;
+  bool moved = false;
   Clock::time_point expires;
 };
 
@@ -392,26 +396,50 @@ bool MoveRosterCursor(PPCContext& ctx, uint8_t* base, uint32_t roster, uint32_t 
   return true;
 }
 
+// sub_828342D8 selects the match record. sub_828350E0 stores the assigned
+// controller at +44, or -1 for COM. Both can have identical roster cursors.
+std::array<uint32_t, 2> RosterPads(const uint8_t* base) {
+  const uint32_t match = Load(base, kMatchSlot);
+  if (!ObjectAddress(match)) return {0, UINT32_MAX};
+  const uint32_t page = Load(base, match + 10240);
+  if (page >= 10) return {0, UINT32_MAX};
+  const uint32_t left = match + page * 1024 + 152;
+  return {Load(base, left + 44), Load(base, left + 144 + 44)};
+}
+
 void UpdateRoster(PPCContext& ctx, uint8_t* base, uint32_t roster, uint32_t grid) {
   static uint64_t last_context_generation = 0;
   static std::optional<RosterTarget> target;
-  uint32_t cursor = 0, unclaimed = 0;
+  // Visit P1 first even on the right. Marker indices stay in roster order.
+  const auto pads = RosterPads(base);
+  const bool swapped = pads[1] == 0 && pads[0] != 0;
+  uint32_t cursor = 0, unclaimed = 0, user = 0;
   for (uint32_t i = 0; i < 6; ++i) {
-    const uint32_t object = Load(base, roster + 0x2c + i * 4);
-    if (!ObjectAddress(object) || Load(base, object + 0x108) != roster) continue;
+    const uint32_t side = swapped && i < 2 ? 1 - i : i;
+    const uint32_t object = Load(base, roster + 0x2c + side * 4);
+    if (!ObjectAddress(object) || Load(base, object + 0x108) != roster) {
+      if (i == 0) break;
+      continue;
+    }
     const uint32_t phase = Load(base, object + 0x1b0c);
-    // Player 2 and CPU-controlled opponent slots enter the same roster-picking phase.
+    // Keep SELECT, READY and Back on the same pad through P2's option screens.
+    if (i == 1 && phase != 0 && pads[side] == 1) user = 1;
     if (phase == 4 && Load(base, object + 0x8dc4) == 0 &&
         (i < 2 || Load(base, object + 0x120) == 2)) {
       cursor = object;
+      if (i > 1) user = 0;
       break;
     }
-    if (i == 0 && phase == 0) unclaimed = object;
+    // P1 can remain in either ready phase while the opponent is picking.
+    if (i == 0 && phase != 20 && phase != 21) {
+      if (phase == 0) unclaimed = object;
+      break;
+    }
   }
 
   // Record input against the page and cursor object visible when it arrives.
   // The unclaimed first player retains its cursor object when it joins.
-  const auto pointer = ReadPointer({roster, Load(base, grid + 0x58), cursor ? cursor : unclaimed});
+  const auto pointer = ReadPointer({roster, Load(base, grid + 0x58), cursor ? cursor : unclaimed, user});
   if (pointer.context_generation != std::exchange(last_context_generation, pointer.context_generation) ||
       pointer.short_button_pending) {
     target.reset();
@@ -437,11 +465,18 @@ void UpdateRoster(PPCContext& ctx, uint8_t* base, uint32_t roster, uint32_t grid
       target->claim_sent = Wwe13TryMenuMouseButton(kConfirm);
     return;
   }
-  if (!MoveRosterCursor(ctx, base, roster, cursor, Load(base, cursor + 0x114), target->cell)) {
+  // A busy button may need a retry. Never undo a subsequent physical pad move.
+  if (target->moved) {
+    if (Cell{Load(base, cursor + 0x50), Load(base, cursor + 0x40)} != target->cell) {
+      target.reset();
+      return;
+    }
+  } else if (!MoveRosterCursor(ctx, base, roster, cursor, Load(base, cursor + 0x114), target->cell)) {
     target.reset();
     return;
   }
-  if (!target->choose || Wwe13TryMenuMouseButton(kConfirm)) target.reset();
+  target->moved = true;
+  if (!target->choose || Wwe13TryMenuMouseButton(kConfirm, user)) target.reset();
 }
 
 }  // namespace
@@ -504,6 +539,11 @@ bool Wwe13RecordMenuPointer(double x, double y, MenuMouseAction action) {
     g_pointer.pending = Pointer{x, y, action};
   }
   return true;
+}
+
+uint32_t Wwe13MenuMouseUser() {
+  std::lock_guard lock(g_pointer_mutex);
+  return Clock::now() - g_pointer.seen <= kVisibleFor ? g_pointer.context.user : 0;
 }
 
 void Wwe13CancelMenuTarget() {

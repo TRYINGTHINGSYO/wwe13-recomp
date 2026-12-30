@@ -278,8 +278,9 @@ extern "C" REX_FUNC(sub_82367798) {
 extern "C" REX_FUNC(sub_82B77A68) {
   const uint32_t user = ctx.r3.u32, state = ctx.r4.u32;
   __imp__sub_82B77A68(ctx, base);
-  if (user != 0 || !state) return;
-  Wwe13ApplyControllerPromptInput(base + state + 4);
+  if (!state || user > 1) return;
+  Wwe13ApplyControllerPromptInput(base + state + 4, user);
+  if (user != 0) return;
   if (const uint16_t button = REXCVAR_GET(wwe13_keyboard_typing) ? NextButton(base) : 0) {
     uint16_t buttons;
     std::memcpy(&buttons, base + state + 4, 2);

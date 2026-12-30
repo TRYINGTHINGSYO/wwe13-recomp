@@ -170,6 +170,7 @@ struct Click {
   double x;
   double y;
   Clock::time_point time;
+  uint32_t user;
 };
 
 std::mutex g_mutex;
@@ -177,8 +178,10 @@ Frame g_pending_frame;
 Frame g_visible_frame;
 Clock::time_point g_presented{};
 std::deque<Click> g_clicks;
+uint32_t g_navigation_user = 0;
 Input g_navigation_input = Input::kNone;
 Clock::time_point g_navigation_time{};
+uint32_t g_held_user = 0;
 Input g_held = Input::kNone;
 Clock::time_point g_release_at{};
 Clock::time_point g_ready_at{};
@@ -231,15 +234,16 @@ LineKind GetLineKind(const uint8_t* base, uint32_t text, uint32_t length) {
   return kind;
 }
 
-Input ReadControllerPromptInput(Clock::time_point now) {
+Input ReadControllerPromptInput(Clock::time_point now, uint32_t user) {
   std::lock_guard lock(g_mutex);
   if (g_held != Input::kNone) {
-    if (now < g_release_at) return g_held;
+    if (now < g_release_at) return user == g_held_user ? g_held : Input::kNone;
     g_held = Input::kNone;
     g_ready_at = now + kButtonRelease;
   }
   if (now < g_ready_at) return Input::kNone;
   while (!g_clicks.empty()) {
+    if (g_clicks.front().user != user) return Input::kNone;
     const Click click = g_clicks.front();
     g_clicks.pop_front();
     const auto* prompt = g_visible_frame.PromptAt(click.x, click.y);
@@ -247,12 +251,15 @@ Input ReadControllerPromptInput(Clock::time_point now) {
         !prompt || prompt->input != click.input || prompt->text_id != click.text_id) {
       continue;
     }
+    g_held_user = click.user;
     g_held = click.input;
     g_release_at = now + kButtonHold;
     return g_held;
   }
+  if (user != g_navigation_user) return Input::kNone;
   const Input navigation = std::exchange(g_navigation_input, Input::kNone);
   if (now - g_navigation_time <= kFrameLifetime && navigation != Input::kNone) {
+    g_held_user = user;
     g_held = navigation;
     g_release_at = now + kButtonHold;
   }
@@ -285,6 +292,7 @@ void ApplyInput(uint8_t* pad, Input input) {
 }  // namespace
 
 bool Wwe13ClickControllerPrompt(double x, double y) {
+  const uint32_t user = Wwe13MenuMouseUser();
   std::lock_guard lock(g_mutex);
   const auto now = Clock::now();
   if (now - g_presented > kFrameLifetime) return false;
@@ -292,7 +300,7 @@ bool Wwe13ClickControllerPrompt(double x, double y) {
   if (!prompt) return false;
   g_navigation_input = Input::kNone;
   if (g_clicks.size() < kMaxClicks)
-    g_clicks.push_back({prompt->input, prompt->text_id, x, y, now});
+    g_clicks.push_back({prompt->input, prompt->text_id, x, y, now, user});
   return true;
 }
 
@@ -307,21 +315,22 @@ void Wwe13ClearControllerPromptClick() {
   g_visible_frame.prompts.clear();
 }
 
-bool Wwe13TryMenuMouseButton(uint16_t button) {
+bool Wwe13TryMenuMouseButton(uint16_t button, uint32_t user) {
   std::lock_guard lock(g_mutex);
   const auto now = Clock::now();
   if (g_held != Input::kNone || !g_clicks.empty() || now < g_ready_at ||
       (g_navigation_input != Input::kNone && now - g_navigation_time <= kFrameLifetime)) {
     return false;
   }
+  g_navigation_user = user;
   g_navigation_input = static_cast<Input>(button);
   g_navigation_time = now;
   return true;
 }
 
-void Wwe13ApplyControllerPromptInput(uint8_t* gamepad) {
+void Wwe13ApplyControllerPromptInput(uint8_t* gamepad, uint32_t user) {
   if (REXCVAR_GET(wwe13_pause_menu_mouse))
-    ApplyInput(gamepad, ReadControllerPromptInput(Clock::now()));
+    ApplyInput(gamepad, ReadControllerPromptInput(Clock::now(), user));
 }
 
 void Wwe13PublishControllerPrompts() {

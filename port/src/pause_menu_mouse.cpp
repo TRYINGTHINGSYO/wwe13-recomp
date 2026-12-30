@@ -113,6 +113,12 @@ class MouseListener final : public rex::ui::WindowListener, public rex::ui::Wind
     if (!window->HasFocus()) return;
 
     const auto now = Clock::now();
+    {
+      std::lock_guard lock(mutex_);
+      const auto position = std::pair{event.x(), event.y()};
+      if (action == Action::kHover && last_position_ == position) return;
+      last_position_ = position;
+    }
     const PointerEvent pointer{action, event.x(), event.y(), window->GetActualPhysicalWidth(),
                                window->GetActualPhysicalHeight(), now};
     if (const auto point = ToCanvas(pointer)) {
@@ -130,11 +136,8 @@ class MouseListener final : public rex::ui::WindowListener, public rex::ui::Wind
     if (action != Action::kHover && action != Action::kConfirm && action != Action::kBack) return;
 
     std::lock_guard lock(mutex_);
-    const auto position = std::pair{event.x(), event.y()};
-    const bool moved = last_position_ != position;
-    last_position_ = position;
     if (!menu_ || now - last_draw_ > kDrawInterval) return;
-    if (action == Action::kHover && (!moved || (pending_ && pending_->action != Action::kHover))) {
+    if (action == Action::kHover && pending_ && pending_->action != Action::kHover) {
       return;
     }
 
